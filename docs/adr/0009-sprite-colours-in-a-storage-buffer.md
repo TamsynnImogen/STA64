@@ -2,10 +2,11 @@
 
 - **Status:** accepted
 - **Date:** 2026-11-20 (S2 and S3 amended 2026-11-23, S5 amended 2026-11-26,
-  2026-12-03 and 2026-12-05), accepted 2026-12-24; S4 amended 2026-12-26
+  2026-12-03 and 2026-12-05), accepted 2026-12-24; S4 amended 2026-12-26;
+  S3, S4 and S6 amended 2027-01-02
 - **Deciders:** Cedric (2026-12-24); accepted with the merge of #2563.
-  The amendments before that date are included; the amendment of S4 is accepted
-  with the merge of its PR. Cedric decided the first two amendments of S5 on
+  The amendments before that date are included; the later ones are accepted
+  with the merge of their PRs. Cedric decided the first two amendments of S5 on
   2026-11-26 and 2026-12-03 (issue #1457); the third (2026-12-05, issue #1141)
   changes how the mark is applied, not what it promises. The open questions
   below stay open.
@@ -153,6 +154,15 @@ looks keeps Bevy's own prepass shader.
 *Amended 2026-11-23 with S2: the two-branch declaration of the colour buffer
 was added; the multiply is unchanged.*
 
+*Amended 2027-01-02 (S3): the originals add and blend see-through pictures as
+stored colour numbers (measured, Armada II and Roots), so the Stock look does
+too. The fork then has two compile-time variants more. One writes its colour as
+stored numbers instead of light, for a view whose see-through drawings are
+blended that way; the other leaves out the colour buffer and the added multiply,
+for particles and the warp flash, which have no slot. Without either the shader
+is the one described above. Every other look, and a graphics card that cannot
+draw the target this needs, keeps blending light.*
+
 **S4. Cases that stay on ordinary private `StandardMaterial` copies:**
 
 - **Cloak and build fade** (`apply_fade`): it clones the node's material,
@@ -183,6 +193,13 @@ slots do not change. The picture is still the one the per-node path draws, with
 one limit: where additive sprites overlap during such a fade, a colour may differ
 from it by a rounding step or two when the scene is drawn indirectly, as the game
 draws it (limit added 2026-12-31).*
+
+*Amended 2027-01-02 (S4): under a cloak or build fade a node whose look blends or
+adds keeps that look; the fade is the alpha of the node's slot. Only nodes with a
+cut-out look, and all nodes of a placement ghost, still take a private copy.
+Reason: a private copy is an ordinary `StandardMaterial`, which blends light, so a
+glow would change its look the moment its ship began to cloak. This replaces the
+amendment of 2026-12-26.*
 
 **S5. Parity mode, on by default.** When a node's state changed under main's
 rule, `animate` lists the node. In `PostUpdate`, after Bevy has decided which
@@ -323,6 +340,10 @@ not a failure of the mark.*
 byte equality of frames, main against branch, in Stock and in Refit camera
 settings (see "Implementation outline"). A difference is a bug, not an
 accepted change, unless open question 1 is decided otherwise.
+
+*Amended 2027-01-02 (S6): the criterion compares the slots with per-node
+materials under the same blending. It does not hold the Stock look to blending
+light.*
 
 ## Alternatives considered
 
