@@ -7,5 +7,5 @@ purpose = "Marks an object as a Mother that spawns Seeds for Breeders (also used
 
 [support]
 status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
-note = "A2FOBreeders module. Marks a mother for the selected breeder module. It serves the nearest eligible request using its own radius. The infestation module also reads this marker when selected."
+note = "A2FOBreeders module. Marks a mother for the selected breeder module. A genetic choice selects the nearest eligible mother using each candidate’s own radius. The infestation module also reads this marker when selected."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

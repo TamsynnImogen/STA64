@@ -502,7 +502,7 @@ fn apply_build_crew(eco: &mut Economy, p: PlayerId, x: Fixed, capacity: Option<F
 impl Production {
     /// Admit one ODF push-build item through the yard's ordinary queue rules.
     /// The callback's items need not appear in the player's build list.
-    pub(super) fn push_build_item(
+    fn push_build_item(
         &mut self,
         db: &ContentDb,
         units: &Entities,

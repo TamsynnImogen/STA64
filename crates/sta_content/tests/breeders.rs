@@ -49,6 +49,9 @@ fn module_gates_the_inherited_alias_recipe_and_content_digest() {
         Fixed::from_int(600)
     );
     assert_eq!(unit("virgin").class.0, "shipyard");
+    assert!(unit("virgin").breeder_default_flag("builder_ship"));
+    assert!(unit("virgin").breeder_default_flag("show_movement_autonomy"));
+    assert_eq!(unit("virgin").transport.transporter, Some(true));
     assert!(unit("virgin").breeder.as_ref().unwrap().producer);
     assert_eq!(unit("virgin").build.list[0].key, on.key("product").unwrap());
     assert_eq!(

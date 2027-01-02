@@ -1622,6 +1622,12 @@ pub struct BeneficialBuild {
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
 
 impl UnitDef {
+    /// Interface flags enabled by the breeder alias when the inherited ODF omits them.
+    pub fn breeder_default_flag(&self, key: &str) -> bool {
+        matches!(key, "builder_ship" | "transporter" | "show_movement_autonomy" | "show_sw_autonomy")
+            && self.class.0 == "shipyard" && self.raw.class_label().is_some_and(|c| c.eq_ignore_ascii_case("breeder"))
+    }
+
     /// The radius the Armada II family's build exit, fallback node and rally, warp and wormholes
     /// measure by: the engine's class radius ([`Self::build_radius`]) when the content set one,
     /// else the collision radius.

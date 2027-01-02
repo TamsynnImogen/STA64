@@ -47,6 +47,7 @@ pub(super) fn has_flag(feed: &HudFeed, unit: &UnitView, key: &str) -> bool {
     if let Some(value) = def.raw.bool(key).or_else(|| def.raw.i64(key).map(|value| value != 0)) {
         return value;
     }
+    if def.breeder_default_flag(key) { return true; }
     let kind = EntityKind::of_def(def);
     let legacy_odf = def.raw.class_label().is_some() && engine_seeds_flags(feed);
     match key {
