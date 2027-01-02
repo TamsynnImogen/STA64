@@ -1,4 +1,4 @@
-# PR #0: Roots' larger fonts are read and have their real size
+# PR #3047: Roots' larger fonts are read and have their real size
 
 Evidence grade: measured on the bench (Roots at 3440x1440, 1920x1080 and 1280x960), except where a row says otherwise.
 
