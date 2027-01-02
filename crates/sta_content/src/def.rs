@@ -1614,7 +1614,7 @@ pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
 impl UnitDef {
     /// A refit station can accept ships only when its named model node resolved.
     pub fn has_refit_bay(&self) -> bool {
-        self.refit_yard && self.launch.as_ref().is_some_and(|point| point.node.is_some())
+        self.refit_yard && self.class.0 == "shipyard" && self.launch.as_ref().is_some_and(|point| point.node.is_some())
     }
 
     /// The radius the Armada II family's build exit, fallback node and rally, warp and wormholes

@@ -2583,7 +2583,7 @@ mod tests {
             (37, Order::A1SpecialAttack { caster: EntityId(4), slot: 1, target: sta_sim::command::Target::None }),
             (39, Order::SpecialPressed { units: vec![EntityId(4)], slot: 1 }),
             (40, Order::StopKeepingQueue { units: vec![EntityId(4)] }),
-            (42, Order::Refit { source: EntityId(4), what: ContentKey(7) }),
+            (42, Order::Refit { source: EntityId(4), what: sta_core::ContentKey(7) }),
             (41, Order::Follow { units: vec![EntityId(4)], target: EntityId(9), warp: true }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();

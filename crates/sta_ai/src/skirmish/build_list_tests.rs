@@ -64,8 +64,10 @@ impl Look {
                 unit.build.list = ["fx_miner", "fx_frigate", "fx_cruiser"].map(DefRef::new).to_vec();
             }
             if self.refits {
-                if unit.odf == "fx_station" {
+                if matches!(unit.odf.as_str(), "fx_station" | "fx_yard") {
                     unit.build.list.retain(|i| i.odf != "fx_cruiser");
+                }
+                if unit.odf == "fx_yard" {
                     unit.refit_yard = true;
                     unit.launch = Some(sta_content::LaunchPoint {
                         offset: (Fixed::ZERO, Fixed::ZERO), dir: (Fixed::ZERO, Fixed::ONE),
@@ -277,6 +279,7 @@ fn the_resource_plan_counts_the_handicapped_costs() {
 #[test]
 fn build_list_can_request_a_refit_at_an_owned_yard() {
     let mut look = Look::new(Profile::Fo4, &[("fx_cruiser", 1)]).frigates(1).miners(1);
+    look.yard = true;
     look.refits = true;
     assert!(look.orders().iter().any(|s| s == "refit 100 to fx_cruiser"));
     look.refits = false;

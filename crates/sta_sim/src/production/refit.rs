@@ -1,4 +1,6 @@
 //! Ship-initiated, paid replacement at a yard's ordinary production node.
+//! Staging clearances, the five-second transition, and the queue/identity handoff
+//! follow A2FORefitYards (read from its source). STA64 saves the journey and berth state.
 use super::*;
 
 const DOCK_TICKS: u32 = 5 * sta_core::TICK_HZ;

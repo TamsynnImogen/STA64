@@ -1379,11 +1379,14 @@ impl SkirmishController {
 
         // An authored build-list row still waiting after ordinary production may be supplied by
         // one of the seat's ships at its refit yard. Never convert a ship speculatively.
-        if from_list && own.iter().any(|o| o.finished && db.unit(o.def).is_some_and(|d| d.has_refit_bay() && db.build_queue_limit(d) > 0)) {
+        let refit_yards: Vec<_> = own.iter().filter(|o| from_list && o.finished)
+            .filter_map(|o| db.unit(o.def)).filter(|d| d.has_refit_bay() && db.build_queue_limit(d) > 0).collect();
+        if !refit_yards.is_empty() {
             for ship in own.iter().filter(|o| o.finished && !o.welding && !view.is_retreating(o.id) && view.refitting_into(o.id).is_none()) {
                 let Some(d) = db.unit(ship.def).filter(|d| !d.refit_items.is_empty()) else { continue };
                 let options: Vec<_> = d.refit_items.iter()
-                    .filter(|i| db.tech_tree().is_none_or(|t| t.allows_ai_build(&db, &i.odf, &d.odf, &state, skips_tech)))
+                    .filter(|i| db.tech_tree().is_none_or(|t| refit_yards.iter().any(|yard|
+                        t.allows_ai_build(&db, &i.odf, &yard.odf, &state, skips_tech))))
                     .map(|i| i.key).collect();
                 let Some(what) = next_row(&total, &options).filter(|&k| affordable(k, &reserve)) else { continue };
                 spend(what, &mut reserve);
